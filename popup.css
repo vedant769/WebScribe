@@ -127,7 +127,7 @@ body {
   color: var(--ws-text);
   flex: 1;
   text-align: center;
-  padding-left: 42px;
+  padding-left: 0;
   transition: color 0.3s ease;
 }
 

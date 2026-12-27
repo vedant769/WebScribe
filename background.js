@@ -3,10 +3,22 @@
 const NOTE_PREFIX = "note:";
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: "WebScribe-add-selection",
-    title: "Add to WebScribe",
-    contexts: ["selection"]
+  chrome.contextMenus.removeAll(() => {
+    if (chrome.runtime.lastError) {
+      console.warn("WebScribe contextMenus.removeAll:", chrome.runtime.lastError.message);
+    }
+    chrome.contextMenus.create(
+      {
+        id: "WebScribe-add-selection",
+        title: "Add to WebScribe",
+        contexts: ["selection"]
+      },
+      () => {
+        if (chrome.runtime.lastError) {
+          console.warn("WebScribe contextMenus.create:", chrome.runtime.lastError.message);
+        }
+      }
+    );
   });
 });
 
@@ -21,7 +33,12 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   const key = NOTE_PREFIX + url;
 
   chrome.storage.local.get(key, result => {
-    const raw = result[key];
+    if (chrome.runtime.lastError) {
+      console.error("WebScribe storage.get:", chrome.runtime.lastError.message);
+      return;
+    }
+
+    const raw = result ? result[key] : undefined;
     const existing = normalizeNote(raw);
     const now = Date.now();
 
@@ -36,7 +53,9 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     };
 
     chrome.storage.local.set({ [key]: updated }, () => {
-      // Optional: could notify content script to show a toast.
+      if (chrome.runtime.lastError) {
+        console.error("WebScribe storage.set:", chrome.runtime.lastError.message);
+      }
     });
   });
 });

@@ -219,6 +219,7 @@
    =============================== */
 
 .WebScribe-annotation-highlight {
+  display: inline;
   background: linear-gradient(
     to bottom,
     var(--wsn-hl-from),
@@ -288,6 +289,11 @@
   overflow: hidden;
 
   animation: WebScribeTooltipIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.WebScribe-hover-tooltip.ws-light {
+  box-shadow: 0 8px 32px var(--wsn-shadow),
+              0 0 0 1px rgba(0, 0, 0, 0.04);
 }
 
 @keyframes WebScribeTooltipIn {

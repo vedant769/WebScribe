@@ -6,6 +6,7 @@ const THEME_KEY = "settings:theme";
 
 let currentUrl = "";
 let saveTimeoutId = null;
+let statusResetTimeoutId = null;
 let currentView = "editor";
 
 const els = {};
@@ -77,7 +78,7 @@ function attachEventListeners() {
       clearTimeout(saveTimeoutId);
       saveTimeoutId = null;
     }
-    els.saveStatus.textContent = "Saving...";
+    setStatus("Saving...");
     saveNote();
   });
 
@@ -128,12 +129,30 @@ function loadCurrentTabNote() {
   });
 }
 
+function setStatus(text, autoReset = false) {
+  if (statusResetTimeoutId) {
+    clearTimeout(statusResetTimeoutId);
+    statusResetTimeoutId = null;
+  }
+  if (els.saveStatus) {
+    els.saveStatus.textContent = text;
+  }
+  if (autoReset) {
+    statusResetTimeoutId = setTimeout(() => {
+      statusResetTimeoutId = null;
+      if (els.saveStatus) {
+        els.saveStatus.textContent = "Auto-saved";
+      }
+    }, 2000);
+  }
+}
+
 function scheduleSave() {
   if (!currentUrl) return;
   if (saveTimeoutId) {
     clearTimeout(saveTimeoutId);
   }
-  els.saveStatus.textContent = "Saving...";
+  setStatus("Saving...");
 
   // Debounced auto-save (1 second after typing stops)
   saveTimeoutId = setTimeout(() => {
@@ -158,7 +177,11 @@ function saveNote() {
   const now = Date.now();
 
   chrome.storage.local.get(key, result => {
-    const existing = normalizeNote(result[key]);
+    if (chrome.runtime.lastError) {
+      setStatus("Save failed", true);
+      return;
+    }
+    const existing = normalizeNote(result ? result[key] : undefined);
     const note = {
       content,
       tags,
@@ -167,25 +190,31 @@ function saveNote() {
     };
 
     chrome.storage.local.set({ [key]: note }, () => {
-      els.saveStatus.textContent = "Saved ✓";
-      setTimeout(() => {
-        els.saveStatus.textContent = "Auto-saved";
-      }, 2000);
+      if (chrome.runtime.lastError) {
+        setStatus("Save failed", true);
+        return;
+      }
+      setStatus("Saved ✓", true);
     });
   });
 }
 
 function handleDelete() {
   if (!currentUrl) return;
+  if (saveTimeoutId) {
+    clearTimeout(saveTimeoutId);
+    saveTimeoutId = null;
+  }
   const key = getNoteKey(currentUrl);
   chrome.storage.local.remove(key, () => {
+    if (chrome.runtime.lastError) {
+      setStatus("Clear failed", true);
+      return;
+    }
     els.noteTextarea.value = "";
     els.tagsInput.value = "";
     updateWordCount();
-    els.saveStatus.textContent = "Cleared";
-    setTimeout(() => {
-      els.saveStatus.textContent = "Auto-saved";
-    }, 2000);
+    setStatus("Cleared", true);
   });
 }
 
@@ -196,7 +225,7 @@ function updateWordCount() {
 }
 
 function clearSaveStatus() {
-  els.saveStatus.textContent = "Auto-saved";
+  setStatus("Auto-saved");
 }
 
 function handleThemeToggle() {
@@ -232,10 +261,12 @@ function updateThemeButtonLabel() {
 
 // Simple HTML escaping for safe rendering in results
 function escapeHtml(str) {
-  return (str || "")
+  return String(str || "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 let searchDebounceId = null;
@@ -355,24 +386,68 @@ function performSearch(query) {
 
 function exportNotesAsText() {
   chrome.storage.local.get(null, items => {
+    if (chrome.runtime.lastError) {
+      setStatus("Export failed", true);
+      return;
+    }
+
+    const byUrl = new Map();
+    const ensureEntry = url => {
+      if (!byUrl.has(url)) {
+        byUrl.set(url, { note: null, annotations: [] });
+      }
+      return byUrl.get(url);
+    };
+
+    Object.entries(items || {}).forEach(([key, value]) => {
+      if (key.startsWith(NOTE_PREFIX)) {
+        const url = key.slice(NOTE_PREFIX.length);
+        ensureEntry(url).note = normalizeNote(value);
+      } else if (key.startsWith(ANNOT_PREFIX)) {
+        const url = key.slice(ANNOT_PREFIX.length);
+        const list = Array.isArray(value) ? value : [];
+        if (list.length > 0) {
+          ensureEntry(url).annotations = list;
+        }
+      }
+    });
+
     const lines = [];
     lines.push("WebScribe Export");
     lines.push(new Date().toString());
     lines.push("========================================");
     lines.push("");
 
-    Object.entries(items || {}).forEach(([key, value]) => {
-      if (!key.startsWith(NOTE_PREFIX)) return;
-      const url = key.slice(NOTE_PREFIX.length);
-      const note = normalizeNote(value);
-      const tags = (note.tags || []).join(", ");
-      const updated = note.updatedAt ? new Date(note.updatedAt).toString() : "";
+    if (byUrl.size === 0) {
+      lines.push("(No saved notes or annotations.)");
+      lines.push("");
+    }
 
+    byUrl.forEach((entry, url) => {
       lines.push(`URL: ${url}`);
-      if (tags) lines.push(`Tags: ${tags}`);
-      if (updated) lines.push(`Last Updated: ${updated}`);
-      lines.push("----------------------------------------");
-      lines.push(note.content || "(empty)");
+      if (entry.note) {
+        const tags = (entry.note.tags || []).join(", ");
+        const updated = entry.note.updatedAt ? new Date(entry.note.updatedAt).toString() : "";
+        if (tags) lines.push(`Tags: ${tags}`);
+        if (updated) lines.push(`Last Updated: ${updated}`);
+        lines.push("----------------------------------------");
+        lines.push(entry.note.content || "(empty)");
+        lines.push("");
+      }
+
+      if (entry.annotations.length > 0) {
+        lines.push(`Annotations (${entry.annotations.length}):`);
+        lines.push("----------------------------------------");
+        entry.annotations.forEach((annot, idx) => {
+          const created = annot.createdAt ? new Date(annot.createdAt).toString() : "";
+          lines.push(`[${idx + 1}] "${annot.text || ""}"`);
+          lines.push(`    Note: ${annot.note || "(empty)"}`);
+          if (created) lines.push(`    Created: ${created}`);
+          lines.push("");
+        });
+      }
+
+      lines.push("========================================");
       lines.push("");
     });
 
@@ -392,8 +467,17 @@ function exportNotesAsText() {
 function toggleSidebarOnCurrentTab() {
   chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
     const tab = tabs && tabs[0];
-    if (!tab || !tab.id) return;
-    chrome.tabs.sendMessage(tab.id, { type: "toggleSidebar" });
+    if (!tab || !tab.id) {
+      setStatus("Unavailable on this page", true);
+      return;
+    }
+    chrome.tabs.sendMessage(tab.id, { type: "toggleSidebar" }, () => {
+      if (chrome.runtime.lastError) {
+        setStatus("Unavailable on this page", true);
+        return;
+      }
+      window.close();
+    });
   });
 }
 
@@ -409,17 +493,6 @@ function setHeaderForUrl(url) {
   if (els.siteFavicon) {
     els.siteFavicon.src = `chrome://favicon2/?size=32&url=${encodeURIComponent(url)}`;
   }
-}
-
-function updateLastSaved(updatedAt) {
-  if (!updatedAt) {
-    els.saveStatus.textContent = "—";
-    return;
-  }
-  const d = new Date(updatedAt);
-  // Compact and readable in popup
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  els.saveStatus.textContent = `Last saved: ${time}`;
 }
 
 function setView(view) {
@@ -545,13 +618,24 @@ function renderHistory() {
           // Same page — scroll to the highlighted text and blink it
           chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
             const tab = tabs && tabs[0];
-            if (tab && tab.id) {
-              chrome.tabs.sendMessage(tab.id, {
+            if (!tab || !tab.id) {
+              setStatus("Unavailable on this page", true);
+              return;
+            }
+            chrome.tabs.sendMessage(
+              tab.id,
+              {
                 type: "scrollToAnnotation",
                 annotationId: entry.annotationId
-              });
-            }
-            window.close();
+              },
+              () => {
+                if (chrome.runtime.lastError) {
+                  setStatus("Unavailable on this page", true);
+                  return;
+                }
+                window.close();
+              }
+            );
           });
         } else {
           chrome.tabs.create({ url: entry.url });

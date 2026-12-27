@@ -14,11 +14,15 @@
 //   endOffset: number
 // }
 
-const WebScribe_ANNOT_PREFIX = "annotations:" + window.location.href;
 const WebScribe_THEME_KEY = "settings:theme";
+const WebScribe_HIGHLIGHT_CLASS = "WebScribe-annotation-highlight";
 
 // Current theme state: "light" or "dark"
 let WebScribeCurrentTheme = "light";
+
+// SPA URL tracking
+let WebScribeLastUrl = window.location.href;
+let WebScribePopupAnnotationKey = null;
 
 // Reused DOM elements for UI
 let WebScribeAddNoteButton = null;
@@ -28,8 +32,9 @@ let WebScribeCurrentSelectionRange = null; // Range for which we are creating a 
 let WebScribeHoverTooltip = null; // Shared tooltip element for hover
 let WebScribeHoverTooltipTimeout = null; // Delay before hiding tooltip
 
-// Debounced re-application (for dynamic pages, if used)
-let WebScribeRestoreScheduled = false;
+function WebScribeGetAnnotationKey(url) {
+  return "annotations:" + (url || window.location.href);
+}
 
 // Initialize after DOM is ready
 if (document.readyState === "loading") {
@@ -44,6 +49,7 @@ function WebScribeInitAnnotations() {
     WebScribeCreateNotePopup();
     WebScribeCreateHoverTooltip();
     WebScribeHookSelectionEvents();
+    WebScribeHookUrlChangeEvents();
     WebScribeRestoreAnnotationsForPage();
     WebScribeListenForThemeChanges();
   });
@@ -54,7 +60,9 @@ function WebScribeInitAnnotations() {
  */
 function WebScribeLoadTheme(callback) {
   chrome.storage.local.get(WebScribe_THEME_KEY, result => {
-    WebScribeCurrentTheme = result[WebScribe_THEME_KEY] || "light";
+    if (!chrome.runtime.lastError) {
+      WebScribeCurrentTheme = (result && result[WebScribe_THEME_KEY]) || "light";
+    }
     if (callback) callback();
   });
 }
@@ -98,9 +106,31 @@ function WebScribeApplyThemeToAllElements() {
   WebScribeApplyThemeClass(WebScribeNotePopup);
   WebScribeApplyThemeClass(WebScribeHoverTooltip);
 
-  // Update all existing highlight spans
-  const highlights = document.querySelectorAll(".WebScribe-annotation-highlight");
+  const highlights = document.querySelectorAll("." + WebScribe_HIGHLIGHT_CLASS);
   highlights.forEach(el => WebScribeApplyThemeClass(el));
+}
+
+/**
+ * Tracks SPA URL changes (popstate, hashchange, and isolated-world polling).
+ */
+function WebScribeHookUrlChangeEvents() {
+  window.addEventListener("popstate", WebScribeHandleUrlChange);
+  window.addEventListener("hashchange", WebScribeHandleUrlChange);
+  setInterval(WebScribeHandleUrlChange, 1000);
+}
+
+function WebScribeHandleUrlChange() {
+  const currentUrl = window.location.href;
+  if (currentUrl === WebScribeLastUrl) return;
+
+  WebScribeLastUrl = currentUrl;
+  WebScribeCurrentSelectionRange = null;
+  WebScribePopupAnnotationKey = null;
+  WebScribeHideAddNoteButton();
+  WebScribeHideNotePopup();
+  WebScribeHideHoverTooltip();
+  WebScribeUnwrapAllHighlights();
+  WebScribeRestoreAnnotationsForPage();
 }
 
 /**
@@ -174,10 +204,11 @@ function WebScribeHookSelectionEvents() {
     }
   });
 
-  // On scroll, hide the button (position may no longer be correct)
+  // On scroll, hide transient UI (position may no longer be correct)
   window.addEventListener("scroll", () => {
     WebScribeHideAddNoteButton();
     WebScribeHideNotePopup();
+    WebScribeHideHoverTooltip();
   });
 }
 
@@ -200,8 +231,7 @@ function WebScribeHandleSelectionChange() {
     return;
   }
 
-  // For simplicity and robustness of highlighting, only support
-  // selections that stay within a single text node.
+  // Only support selections that stay within a single text node.
   if (
     range.startContainer !== range.endContainer ||
     range.startContainer.nodeType !== Node.TEXT_NODE
@@ -210,12 +240,26 @@ function WebScribeHandleSelectionChange() {
     return;
   }
 
+  // Ignore selections inside WebScribe's own UI.
+  if (WebScribeIsInsideOwnUI(range.startContainer)) {
+    WebScribeHideAddNoteButton();
+    return;
+  }
+
   // Store the range for later use when user clicks "Add note"
   WebScribeCurrentSelectionRange = range.cloneRange();
 
-  // Position the floating button near the selection
   const rect = range.getBoundingClientRect();
   WebScribePositionAddNoteButton(rect);
+}
+
+function WebScribeClampPosition(left, top, width, height) {
+  const margin = 8;
+  const maxLeft = Math.max(margin, window.scrollX + window.innerWidth - width - margin);
+  const minLeft = window.scrollX + margin;
+  const clampedLeft = Math.min(maxLeft, Math.max(minLeft, left));
+  const clampedTop = Math.max(margin, top);
+  return { left: clampedLeft, top: clampedTop };
 }
 
 /**
@@ -226,11 +270,15 @@ function WebScribePositionAddNoteButton(rect) {
   if (!button) return;
   button.style.display = "block";
 
-  const top = rect.top + window.scrollY - button.offsetHeight - 6;
+  let top = rect.top + window.scrollY - button.offsetHeight - 6;
+  if (rect.top - button.offsetHeight - 6 < 4) {
+    top = rect.bottom + window.scrollY + 6;
+  }
   const left = rect.left + window.scrollX;
+  const pos = WebScribeClampPosition(left, top, button.offsetWidth, button.offsetHeight);
 
-  button.style.top = `${Math.max(0, top)}px`;
-  button.style.left = `${Math.max(0, left)}px`;
+  button.style.top = `${pos.top}px`;
+  button.style.left = `${pos.left}px`;
 }
 
 /**
@@ -242,14 +290,22 @@ function WebScribeOnAddNoteClicked() {
     return;
   }
 
-  const rect = WebScribeCurrentSelectionRange.getBoundingClientRect();
-  const top = rect.bottom + window.scrollY + 4;
-  const left = rect.left + window.scrollX;
+  WebScribePopupAnnotationKey = WebScribeGetAnnotationKey();
 
-  WebScribeNotePopup.style.top = `${Math.max(0, top)}px`;
-  WebScribeNotePopup.style.left = `${Math.max(0, left)}px`;
+  const rect = WebScribeCurrentSelectionRange.getBoundingClientRect();
   WebScribeNotePopupTextarea.value = "";
   WebScribeNotePopup.style.display = "block";
+
+  let top = rect.bottom + window.scrollY + 4;
+  const popupHeight = WebScribeNotePopup.offsetHeight;
+  if (rect.bottom + popupHeight + 12 > window.innerHeight && rect.top - popupHeight - 8 > 0) {
+    top = rect.top + window.scrollY - popupHeight - 4;
+  }
+  const left = rect.left + window.scrollX;
+  const pos = WebScribeClampPosition(left, top, WebScribeNotePopup.offsetWidth, popupHeight);
+
+  WebScribeNotePopup.style.top = `${pos.top}px`;
+  WebScribeNotePopup.style.left = `${pos.left}px`;
   WebScribeNotePopupTextarea.focus();
 }
 
@@ -278,40 +334,54 @@ function WebScribeOnSaveAnnotation() {
   }
 
   const { startContainer, startOffset, endOffset } = WebScribeCurrentSelectionRange;
-  const startPath = WebScribeGetNodePath(document.body, startContainer);
-  const endPath = WebScribeGetNodePath(document.body, startContainer); // same text node
+  const logicalStart = WebScribeGetLogicalPosition(startContainer, startOffset);
+  const length = endOffset - startOffset;
 
-  if (!startPath || !endPath) {
+  if (!logicalStart || length <= 0) {
     WebScribeHideNotePopup();
     WebScribeHideAddNoteButton();
     return;
   }
+
+  const storageKey = WebScribePopupAnnotationKey || WebScribeGetAnnotationKey();
+  const savedUrl = window.location.href;
 
   const annotation = {
     id: WebScribeGenerateAnnotationId(),
     text: selectionText,
     note: noteText,
     createdAt: Date.now(),
-    startPath,
-    endPath,
-    startOffset,
-    endOffset
+    startPath: logicalStart.path,
+    endPath: logicalStart.path,
+    startOffset: logicalStart.offset,
+    endOffset: logicalStart.offset + length
   };
 
-  chrome.storage.local.get(WebScribe_ANNOT_PREFIX, data => {
-    const existing = Array.isArray(data[WebScribe_ANNOT_PREFIX])
-      ? data[WebScribe_ANNOT_PREFIX]
+  chrome.storage.local.get(storageKey, data => {
+    if (chrome.runtime.lastError) {
+      WebScribeHideNotePopup();
+      WebScribeHideAddNoteButton();
+      WebScribeCurrentSelectionRange = null;
+      WebScribePopupAnnotationKey = null;
+      return;
+    }
+
+    const existing = Array.isArray(data && data[storageKey])
+      ? data[storageKey]
       : [];
     existing.push(annotation);
-    chrome.storage.local.set({ [WebScribe_ANNOT_PREFIX]: existing }, () => {
+    chrome.storage.local.set({ [storageKey]: existing }, () => {
       try {
-        WebScribeApplyHighlightForAnnotation(annotation);
+        if (window.location.href === savedUrl && storageKey === WebScribeGetAnnotationKey()) {
+          WebScribeRestoreAnnotationsForPage();
+        }
       } catch (err) {
         // Ignore highlight errors; data is still saved
       } finally {
         WebScribeHideNotePopup();
         WebScribeHideAddNoteButton();
         WebScribeCurrentSelectionRange = null;
+        WebScribePopupAnnotationKey = null;
       }
     });
   });
@@ -329,6 +399,16 @@ function WebScribeHideNotePopup() {
   }
 }
 
+function WebScribeHideHoverTooltip() {
+  if (WebScribeHoverTooltipTimeout) {
+    clearTimeout(WebScribeHoverTooltipTimeout);
+    WebScribeHoverTooltipTimeout = null;
+  }
+  if (WebScribeHoverTooltip) {
+    WebScribeHoverTooltip.style.display = "none";
+  }
+}
+
 /**
  * Generates a reasonably unique string ID for each annotation.
  */
@@ -340,27 +420,120 @@ function WebScribeGenerateAnnotationId() {
   );
 }
 
+function WebScribeIsHighlightSpan(node) {
+  return (
+    node &&
+    node.nodeType === Node.ELEMENT_NODE &&
+    node.classList &&
+    node.classList.contains(WebScribe_HIGHLIGHT_CLASS)
+  );
+}
+
+function WebScribeIsTextLike(node) {
+  return node && (node.nodeType === Node.TEXT_NODE || WebScribeIsHighlightSpan(node));
+}
+
+function WebScribeIsInsideOwnUI(node) {
+  let current = node;
+  while (current) {
+    if (
+      current === WebScribeAddNoteButton ||
+      current === WebScribeNotePopup ||
+      current === WebScribeHoverTooltip
+    ) {
+      return true;
+    }
+    if (
+      current.nodeType === Node.ELEMENT_NODE &&
+      current.id === "WebScribe-sidebar-container"
+    ) {
+      return true;
+    }
+    current = current.parentNode;
+  }
+  return false;
+}
+
 /**
- * Computes a path of childIndexes from root → target node.
+ * Computes the child index of `child` inside `parent` as if WebScribe highlight
+ * spans were unwrapped and adjacent text nodes were merged.
  */
-function WebScribeGetNodePath(root, target) {
+function WebScribeGetLogicalChildIndex(parent, child) {
+  let logicalIndex = -1;
+  let prevWasTextLike = false;
+
+  for (let i = 0; i < parent.childNodes.length; i++) {
+    const sibling = parent.childNodes[i];
+    const isTextLike = WebScribeIsTextLike(sibling);
+    if (!isTextLike || !prevWasTextLike) {
+      logicalIndex++;
+    }
+    if (sibling === child) {
+      return logicalIndex;
+    }
+    prevWasTextLike = isTextLike;
+  }
+  return -1;
+}
+
+/**
+ * Computes a logical (path, offset) from document.body to a text node offset
+ * as if existing WebScribe highlight spans were unwrapped and normalized.
+ */
+function WebScribeGetLogicalPosition(textNode, offsetInNode) {
+  if (!textNode || textNode.nodeType !== Node.TEXT_NODE) return null;
+
+  let anchor = textNode;
+  let logicalOffset = offsetInNode;
+
+  // If the selection is inside an existing highlight span, step out to the span.
+  while (anchor.parentNode && WebScribeIsHighlightSpan(anchor.parentNode)) {
+    const span = anchor.parentNode;
+    let precedingInSpan = 0;
+    let prev = anchor.previousSibling;
+    while (prev) {
+      precedingInSpan += (prev.textContent || "").length;
+      prev = prev.previousSibling;
+    }
+    logicalOffset += precedingInSpan;
+    anchor = span;
+  }
+
+  const parent = anchor.parentNode;
+  if (!parent) return null;
+
+  // Accumulate lengths of contiguous preceding text-like siblings (text nodes / highlight spans).
+  let prev = anchor.previousSibling;
+  while (prev && WebScribeIsTextLike(prev)) {
+    logicalOffset += (prev.textContent || "").length;
+    prev = prev.previousSibling;
+  }
+
+  const logicalIndex = WebScribeGetLogicalChildIndex(parent, anchor);
+  if (logicalIndex === -1) return null;
+
+  const parentPath = WebScribeGetLogicalNodePath(document.body, parent);
+  if (!parentPath) return null;
+
+  parentPath.push(logicalIndex);
+  return { path: parentPath, offset: logicalOffset };
+}
+
+/**
+ * Computes a path of logical childIndexes from root → target element.
+ */
+function WebScribeGetLogicalNodePath(root, target) {
   const path = [];
   let node = target;
   while (node && node !== root) {
     const parent = node.parentNode;
-    if (!parent) {
-      return null;
-    }
-    const index = Array.prototype.indexOf.call(parent.childNodes, node);
-    if (index === -1) {
-      return null;
-    }
+    if (!parent) return null;
+    const index = WebScribeGetLogicalChildIndex(parent, node);
+    if (index === -1) return null;
     path.unshift(index);
     node = parent;
   }
-  if (node !== root) {
-    return null;
-  }
+  if (node !== root) return null;
   return path;
 }
 
@@ -368,10 +541,11 @@ function WebScribeGetNodePath(root, target) {
  * Given a path array, traverses from root to find the node.
  */
 function WebScribeGetNodeFromPath(root, path) {
+  if (!Array.isArray(path)) return null;
   let node = root;
   for (let i = 0; i < path.length; i++) {
     const idx = path[i];
-    if (!node.childNodes || idx >= node.childNodes.length) {
+    if (!node.childNodes || idx < 0 || idx >= node.childNodes.length) {
       return null;
     }
     node = node.childNodes[idx];
@@ -380,36 +554,140 @@ function WebScribeGetNodeFromPath(root, path) {
 }
 
 /**
- * Applies a highlight span for a given annotation, and adds tooltip with note.
+ * Unwraps a single highlight span back into plain text node(s) and normalizes its parent.
  */
-function WebScribeApplyHighlightForAnnotation(annotation) {
-  const { startPath, startOffset, endOffset, id, note } = annotation;
+function WebScribeUnwrapHighlightSpan(span) {
+  if (!span || !span.parentNode) return;
+  const parent = span.parentNode;
+  while (span.firstChild) {
+    parent.insertBefore(span.firstChild, span);
+  }
+  parent.removeChild(span);
+  parent.normalize();
+}
 
-  const startNode = WebScribeGetNodeFromPath(document.body, startPath);
-  if (!startNode || startNode.nodeType !== Node.TEXT_NODE) return;
+/**
+ * Removes all WebScribe highlight spans from the page and normalizes affected parents.
+ */
+function WebScribeUnwrapAllHighlights() {
+  const spans = Array.from(document.querySelectorAll("." + WebScribe_HIGHLIGHT_CLASS));
+  const parents = new Set();
+  for (const span of spans) {
+    const parent = span.parentNode;
+    if (!parent) continue;
+    while (span.firstChild) {
+      parent.insertBefore(span.firstChild, span);
+    }
+    parent.removeChild(span);
+    parents.add(parent);
+  }
+  parents.forEach(parent => parent.normalize());
+}
 
-  const endNode = startNode; // single-node selection
+/**
+ * Resolves an annotation against the clean (unwrapped) DOM.
+ * Uses path lookup first (verifying exact text match), then falls back to a
+ * deterministic TreeWalker search if DOM indices shifted.
+ */
+function WebScribeResolveAnnotationTarget(annotation) {
+  const { startPath, startOffset, endOffset, text } = annotation || {};
+  if (typeof text !== "string" || !text.length) return null;
 
+  // Primary lookup: serialized path + offsets with exact text check.
   if (
+    Array.isArray(startPath) &&
+    Number.isInteger(startOffset) &&
+    Number.isInteger(endOffset) &&
+    startOffset >= 0 &&
+    endOffset > startOffset
+  ) {
+    const node = WebScribeGetNodeFromPath(document.body, startPath);
+    if (
+      node &&
+      node.nodeType === Node.TEXT_NODE &&
+      endOffset <= node.textContent.length &&
+      node.textContent.slice(startOffset, endOffset) === text
+    ) {
+      return { node, startOffset, endOffset };
+    }
+  }
+
+  // Fallback: locate matching text in clean DOM (skipping scripts/styles/inputs/own UI).
+  const walker = document.createTreeWalker(
+    document.body,
+    NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(candidate) {
+        const parent = candidate.parentNode;
+        if (!parent) return NodeFilter.FILTER_REJECT;
+        const tag = parent.nodeName;
+        if (
+          tag === "SCRIPT" ||
+          tag === "STYLE" ||
+          tag === "NOSCRIPT" ||
+          tag === "TEXTAREA"
+        ) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (WebScribeIsInsideOwnUI(candidate)) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (!candidate.textContent || !candidate.textContent.includes(text)) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    }
+  );
+
+  const exactOffsetMatches = [];
+  const allMatches = [];
+  let current;
+  while ((current = walker.nextNode())) {
+    const content = current.textContent;
+    let searchFrom = 0;
+    while (searchFrom <= content.length - text.length) {
+      const idx = content.indexOf(text, searchFrom);
+      if (idx === -1) break;
+      const match = { node: current, startOffset: idx, endOffset: idx + text.length };
+      allMatches.push(match);
+      if (idx === startOffset) {
+        exactOffsetMatches.push(match);
+      }
+      searchFrom = idx + 1;
+    }
+  }
+
+  if (exactOffsetMatches.length === 1) return exactOffsetMatches[0];
+  if (allMatches.length === 1) return allMatches[0];
+  return null;
+}
+
+/**
+ * Wraps a text-node offset range in a highlight span with hover tooltip wiring.
+ */
+function WebScribeWrapTextRange(textNode, startOffset, endOffset, annotation) {
+  if (
+    !textNode ||
+    textNode.nodeType !== Node.TEXT_NODE ||
     startOffset < 0 ||
-    endOffset > startNode.textContent.length ||
+    endOffset > textNode.textContent.length ||
     startOffset >= endOffset
   ) {
     return;
   }
 
   const range = document.createRange();
-  range.setStart(startNode, startOffset);
-  range.setEnd(endNode, endOffset);
+  range.setStart(textNode, startOffset);
+  range.setEnd(textNode, endOffset);
 
   const span = document.createElement("span");
-  span.className = "WebScribe-annotation-highlight";
+  span.className = WebScribe_HIGHLIGHT_CLASS;
   WebScribeApplyThemeClass(span);
-  span.dataset.annotationId = id;
-  span.dataset.note = note;
+  span.dataset.annotationId = annotation.id;
+  span.dataset.note = annotation.note;
 
-  // Hover tooltip with delete option
-  span.addEventListener("mouseenter", (e) => WebScribeShowHoverTooltip(e, span));
+  span.addEventListener("mouseenter", e => WebScribeShowHoverTooltip(e, span));
   span.addEventListener("mouseleave", () => WebScribeScheduleHideTooltip());
 
   try {
@@ -454,19 +732,17 @@ function WebScribeShowHoverTooltip(event, span) {
   const noteText = span.dataset.note || "";
   const annotId = span.dataset.annotationId || "";
 
-  WebScribeHoverTooltip.innerHTML = "";
+  WebScribeHoverTooltip.replaceChildren();
 
-  // Note text
   const noteEl = document.createElement("div");
   noteEl.className = "WebScribe-tooltip-note";
   noteEl.textContent = noteText;
   WebScribeHoverTooltip.appendChild(noteEl);
 
-  // Delete button
   const deleteBtn = document.createElement("button");
   deleteBtn.className = "WebScribe-tooltip-delete-btn";
   deleteBtn.textContent = "🗑 Delete";
-  deleteBtn.addEventListener("click", (e) => {
+  deleteBtn.addEventListener("click", e => {
     e.stopPropagation();
     WebScribeDeleteAnnotation(annotId, span);
   });
@@ -474,16 +750,19 @@ function WebScribeShowHoverTooltip(event, span) {
 
   WebScribeApplyThemeClass(WebScribeHoverTooltip);
 
-  // Position above the highlight
   const rect = span.getBoundingClientRect();
   WebScribeHoverTooltip.style.display = "block";
 
   const tooltipHeight = WebScribeHoverTooltip.offsetHeight;
-  const top = rect.top + window.scrollY - tooltipHeight - 8;
+  let top = rect.top + window.scrollY - tooltipHeight - 8;
+  if (rect.top - tooltipHeight - 8 < 4) {
+    top = rect.bottom + window.scrollY + 8;
+  }
   const left = rect.left + window.scrollX;
+  const pos = WebScribeClampPosition(left, top, WebScribeHoverTooltip.offsetWidth, tooltipHeight);
 
-  WebScribeHoverTooltip.style.top = `${Math.max(0, top)}px`;
-  WebScribeHoverTooltip.style.left = `${Math.max(0, left)}px`;
+  WebScribeHoverTooltip.style.top = `${pos.top}px`;
+  WebScribeHoverTooltip.style.left = `${pos.left}px`;
 }
 
 /**
@@ -494,66 +773,95 @@ function WebScribeScheduleHideTooltip() {
     clearTimeout(WebScribeHoverTooltipTimeout);
   }
   WebScribeHoverTooltipTimeout = setTimeout(() => {
-    WebScribeHoverTooltip.style.display = "none";
-    WebScribeHoverTooltipTimeout = null;
+    WebScribeHideHoverTooltip();
   }, 250);
 }
 
 /**
- * Deletes an annotation from storage and unwraps the highlight span.
+ * Deletes an annotation from storage and unwraps its highlight span.
  */
 function WebScribeDeleteAnnotation(annotationId, span) {
-  // Hide tooltip immediately
-  WebScribeHoverTooltip.style.display = "none";
+  WebScribeHideHoverTooltip();
+  WebScribeUnwrapHighlightSpan(span);
 
-  // Unwrap the span — put its text content back into the DOM
-  if (span && span.parentNode) {
-    const textNode = document.createTextNode(span.textContent);
-    span.parentNode.replaceChild(textNode, span);
-    // Merge adjacent text nodes for clean DOM
-    textNode.parentNode.normalize();
-  }
-
-  // Remove from storage
-  chrome.storage.local.get(WebScribe_ANNOT_PREFIX, data => {
-    const existing = Array.isArray(data[WebScribe_ANNOT_PREFIX])
-      ? data[WebScribe_ANNOT_PREFIX]
+  const storageKey = WebScribeGetAnnotationKey();
+  chrome.storage.local.get(storageKey, data => {
+    if (chrome.runtime.lastError) return;
+    const existing = Array.isArray(data && data[storageKey])
+      ? data[storageKey]
       : [];
     const updated = existing.filter(a => a.id !== annotationId);
-    chrome.storage.local.set({ [WebScribe_ANNOT_PREFIX]: updated });
+    chrome.storage.local.set({ [storageKey]: updated });
   });
 }
 
 /**
  * Restores all annotations for this page URL from storage and highlights them.
+ * Resolves all targets against a clean (unwrapped) DOM first, then wraps ranges
+ * in descending offset order per text node so sibling highlights never shift
+ * each other's offsets.
  */
 function WebScribeRestoreAnnotationsForPage() {
-  chrome.storage.local.get(WebScribe_ANNOT_PREFIX, data => {
-    const annotations = Array.isArray(data[WebScribe_ANNOT_PREFIX])
-      ? data[WebScribe_ANNOT_PREFIX]
+  if (!document.body) return;
+
+  const requestedUrl = window.location.href;
+  const storageKey = WebScribeGetAnnotationKey(requestedUrl);
+
+  chrome.storage.local.get(storageKey, data => {
+    if (chrome.runtime.lastError) return;
+    if (window.location.href !== requestedUrl) return;
+
+    const annotations = Array.isArray(data && data[storageKey])
+      ? data[storageKey]
       : [];
 
+    WebScribeUnwrapAllHighlights();
+    if (annotations.length === 0) return;
+
+    const byNode = new Map();
     for (const annotation of annotations) {
       try {
-        WebScribeApplyHighlightForAnnotation(annotation);
+        const target = WebScribeResolveAnnotationTarget(annotation);
+        if (!target) continue;
+        if (!byNode.has(target.node)) {
+          byNode.set(target.node, []);
+        }
+        byNode.get(target.node).push({
+          annotation,
+          startOffset: target.startOffset,
+          endOffset: target.endOffset
+        });
       } catch (err) {
-        // Ignore failed highlights for individual annotations
+        // Ignore individual failed lookups
       }
     }
-  });
-}
 
-/**
- * Optional: for very dynamic pages, call this after large DOM changes
- * to attempt reapplying highlights.
- */
-function WebScribeScheduleRestoreAnnotations() {
-  if (WebScribeRestoreScheduled) return;
-  WebScribeRestoreScheduled = true;
-  setTimeout(() => {
-    WebScribeRestoreScheduled = false;
-    WebScribeRestoreAnnotationsForPage();
-  }, 1000);
+    byNode.forEach((entries, textNode) => {
+      entries.sort((a, b) => {
+        if (b.startOffset !== a.startOffset) return b.startOffset - a.startOffset;
+        return b.endOffset - a.endOffset;
+      });
+
+      let lastAppliedStart = Infinity;
+      for (const entry of entries) {
+        if (entry.endOffset > lastAppliedStart) {
+          // Skip overlapping ranges to keep the DOM valid.
+          continue;
+        }
+        try {
+          WebScribeWrapTextRange(
+            textNode,
+            entry.startOffset,
+            entry.endOffset,
+            entry.annotation
+          );
+          lastAppliedStart = entry.startOffset;
+        } catch (err) {
+          // Ignore failed highlights for individual annotations
+        }
+      }
+    });
+  });
 }
 
 /**
@@ -563,20 +871,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== "object") return;
 
   if (message.type === "scrollToAnnotation" && message.annotationId) {
+    const escapedId = CSS.escape(String(message.annotationId));
     const span = document.querySelector(
-      `.WebScribe-annotation-highlight[data-annotation-id="${message.annotationId}"]`
+      `.${WebScribe_HIGHLIGHT_CLASS}[data-annotation-id="${escapedId}"]`
     );
     if (span) {
-      // Scroll the annotation into view
       span.scrollIntoView({ behavior: "smooth", block: "center" });
 
-      // Blink 2 times after scroll completes
       setTimeout(() => {
         span.classList.add("WebScribe-annotation-blink");
-        span.addEventListener("animationend", () => {
-          span.classList.remove("WebScribe-annotation-blink");
-        }, { once: true });
-      }, 400); // small delay for scroll to settle
+        span.addEventListener(
+          "animationend",
+          () => {
+            span.classList.remove("WebScribe-annotation-blink");
+          },
+          { once: true }
+        );
+      }, 400);
+      sendResponse({ ok: true, found: true });
+    } else {
+      sendResponse({ ok: true, found: false });
     }
   }
 });

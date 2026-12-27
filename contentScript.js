@@ -2,10 +2,15 @@
 
 const NOTE_PREFIX = "note:";
 const THEME_KEY = "settings:theme";
+const SIDEBAR_HIDE_FALLBACK_MS = 400;
 
 let sidebarContainer = null;
+let sidebarPanel = null;
 let sidebarVisible = false;
 let sidebarSaveTimeoutId = null;
+let sidebarHideTimeoutId = null;
+let sidebarTransitionHandler = null;
+let activeSidebarUrl = "";
 
 let sidebarTextarea = null;
 let sidebarTagsInput = null;
@@ -18,6 +23,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "toggleSidebar") {
     toggleSidebar();
+    sendResponse({ ok: true, visible: sidebarVisible });
+  }
+});
+
+// Keep sidebar theme synced in real time when changed in popup/annotations.
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === "local" && changes[THEME_KEY]) {
+    const newTheme = changes[THEME_KEY].newValue || "light";
+    applySidebarTheme(newTheme);
   }
 });
 
@@ -29,36 +43,75 @@ function toggleSidebar() {
   }
 }
 
+function clearPendingSidebarHide() {
+  if (sidebarHideTimeoutId) {
+    clearTimeout(sidebarHideTimeoutId);
+    sidebarHideTimeoutId = null;
+  }
+  if (sidebarPanel && sidebarTransitionHandler) {
+    sidebarPanel.removeEventListener("transitionend", sidebarTransitionHandler);
+    sidebarTransitionHandler = null;
+  }
+}
+
 function showSidebar() {
   if (!sidebarContainer) {
     createSidebar();
   }
+  clearPendingSidebarHide();
+
   sidebarContainer.style.display = "flex";
+  // Force reflow so the slide-in transition runs reliably.
+  void sidebarContainer.offsetWidth;
+  sidebarContainer.classList.add("WebScribe-open");
   sidebarVisible = true;
+
+  activeSidebarUrl = window.location.href;
   loadSidebarTheme();
-  loadSidebarNote();
+  loadSidebarNote(activeSidebarUrl);
 }
 
 function hideSidebar() {
   if (!sidebarContainer) return;
-  sidebarContainer.style.display = "none";
+  flushPendingSidebarSave();
+  clearPendingSidebarHide();
+
   sidebarVisible = false;
+  sidebarContainer.classList.remove("WebScribe-open");
+
+  const finalizeHide = () => {
+    clearPendingSidebarHide();
+    if (!sidebarVisible && sidebarContainer) {
+      sidebarContainer.style.display = "none";
+    }
+  };
+
+  if (sidebarPanel) {
+    sidebarTransitionHandler = event => {
+      if (event.target === sidebarPanel && event.propertyName === "transform") {
+        finalizeHide();
+      }
+    };
+    sidebarPanel.addEventListener("transitionend", sidebarTransitionHandler);
+  }
+  sidebarHideTimeoutId = setTimeout(finalizeHide, SIDEBAR_HIDE_FALLBACK_MS);
 }
 
 function createSidebar() {
   sidebarContainer = document.createElement("div");
   sidebarContainer.id = "WebScribe-sidebar-container";
+  sidebarContainer.style.display = "none";
 
   sidebarContainer.innerHTML = `
     <div class="WebScribe-sidebar">
       <div class="WebScribe-sidebar-header">
         <div class="WebScribe-sidebar-title">WebScribe</div>
         <div class="WebScribe-sidebar-header-actions">
-          <label class="WebScribe-sidebar-toggle">
-            <input type="checkbox" id="WebScribeSidebarThemeToggle" />
+          <label class="WebScribe-sidebar-toggle" title="Toggle dark mode">
+            <input type="checkbox" id="WebScribeSidebarThemeToggle" aria-label="Toggle dark mode" />
             <span class="WebScribe-sidebar-toggle-slider"></span>
           </label>
-          <button class="WebScribe-sidebar-close" title="Close sidebar">&times;</button>
+          <button class="WebScribe-sidebar-close" type="button" title="Close sidebar" aria-label="Close sidebar">&times;</button>
         </div>
       </div>
       <div class="WebScribe-sidebar-body">
@@ -90,11 +143,12 @@ function createSidebar() {
 
   document.documentElement.appendChild(sidebarContainer);
 
-  sidebarTextarea = document.getElementById("WebScribeSidebarTextarea");
-  sidebarTagsInput = document.getElementById("WebScribeSidebarTags");
-  sidebarWordCount = document.getElementById("WebScribeSidebarWordCount");
-  sidebarSaveStatus = document.getElementById("WebScribeSidebarSaveStatus");
-  sidebarThemeToggle = document.getElementById("WebScribeSidebarThemeToggle");
+  sidebarPanel = sidebarContainer.querySelector(".WebScribe-sidebar");
+  sidebarTextarea = sidebarContainer.querySelector("#WebScribeSidebarTextarea");
+  sidebarTagsInput = sidebarContainer.querySelector("#WebScribeSidebarTags");
+  sidebarWordCount = sidebarContainer.querySelector("#WebScribeSidebarWordCount");
+  sidebarSaveStatus = sidebarContainer.querySelector("#WebScribeSidebarSaveStatus");
+  sidebarThemeToggle = sidebarContainer.querySelector("#WebScribeSidebarThemeToggle");
 
   const closeButton = sidebarContainer.querySelector(".WebScribe-sidebar-close");
   closeButton.addEventListener("click", hideSidebar);
@@ -110,13 +164,12 @@ function createSidebar() {
 
   sidebarThemeToggle.addEventListener("change", handleSidebarThemeToggle);
 
-  // Basic drag handle for UX: dragging the sidebar by its header horizontally.
   const header = sidebarContainer.querySelector(".WebScribe-sidebar-header");
-  enableSidebarDrag(header, sidebarContainer);
+  enableSidebarDrag(header, sidebarPanel);
 }
 
-function getSidebarNoteKey() {
-  return NOTE_PREFIX + window.location.href;
+function getSidebarNoteKey(url) {
+  return NOTE_PREFIX + (url || window.location.href);
 }
 
 function normalizeSidebarNote(raw) {
@@ -137,10 +190,16 @@ function normalizeSidebarNote(raw) {
   };
 }
 
-function loadSidebarNote() {
-  const key = getSidebarNoteKey();
+function loadSidebarNote(targetUrl) {
+  const url = targetUrl || window.location.href;
+  const key = getSidebarNoteKey(url);
   chrome.storage.local.get(key, result => {
-    const raw = result[key];
+    if (chrome.runtime.lastError) {
+      console.error("WebScribe sidebar storage.get:", chrome.runtime.lastError.message);
+      return;
+    }
+    if (url !== activeSidebarUrl) return;
+    const raw = result ? result[key] : undefined;
     const note = normalizeSidebarNote(raw);
     sidebarTextarea.value = note.content || "";
     sidebarTagsInput.value = (note.tags || []).join(", ");
@@ -161,23 +220,36 @@ function scheduleSidebarSave() {
   if (sidebarSaveTimeoutId) {
     clearTimeout(sidebarSaveTimeoutId);
   }
+  const targetUrl = activeSidebarUrl || window.location.href;
   sidebarSaveStatus.textContent = "Saving...";
   sidebarSaveStatus.classList.remove("WebScribe-saved");
 
   sidebarSaveTimeoutId = setTimeout(() => {
     sidebarSaveTimeoutId = null;
-    saveSidebarNote();
+    saveSidebarNote(targetUrl);
   }, 1000);
 }
 
-function saveSidebarNote() {
-  const key = getSidebarNoteKey();
+function flushPendingSidebarSave() {
+  if (!sidebarSaveTimeoutId) return;
+  clearTimeout(sidebarSaveTimeoutId);
+  sidebarSaveTimeoutId = null;
+  saveSidebarNote(activeSidebarUrl || window.location.href);
+}
+
+function saveSidebarNote(targetUrl) {
+  const url = targetUrl || activeSidebarUrl || window.location.href;
+  const key = getSidebarNoteKey(url);
   const content = sidebarTextarea.value || "";
   const tags = getSidebarTagsFromInput();
   const now = Date.now();
 
   chrome.storage.local.get(key, result => {
-    const existing = normalizeSidebarNote(result[key]);
+    if (chrome.runtime.lastError) {
+      console.error("WebScribe sidebar storage.get:", chrome.runtime.lastError.message);
+      return;
+    }
+    const existing = normalizeSidebarNote(result ? result[key] : undefined);
     const note = {
       content,
       tags,
@@ -186,8 +258,16 @@ function saveSidebarNote() {
     };
 
     chrome.storage.local.set({ [key]: note }, () => {
-      sidebarSaveStatus.textContent = "Saved";
-      sidebarSaveStatus.classList.add("WebScribe-saved");
+      if (chrome.runtime.lastError) {
+        console.error("WebScribe sidebar storage.set:", chrome.runtime.lastError.message);
+        return;
+      }
+      if (url === activeSidebarUrl && sidebarSaveStatus) {
+        sidebarSaveStatus.textContent = "Saved";
+        sidebarSaveStatus.classList.remove("WebScribe-saved");
+        void sidebarSaveStatus.offsetWidth;
+        sidebarSaveStatus.classList.add("WebScribe-saved");
+      }
     });
   });
 }
@@ -203,32 +283,33 @@ function clearSidebarSaveStatus() {
   sidebarSaveStatus.classList.remove("WebScribe-saved");
 }
 
+function applySidebarTheme(theme) {
+  const isDark = theme === "dark";
+  if (sidebarContainer) {
+    sidebarContainer.classList.toggle("WebScribe-dark", isDark);
+  }
+  if (sidebarThemeToggle) {
+    sidebarThemeToggle.checked = isDark;
+  }
+}
+
 // Sidebar theme is linked to the global WebScribe theme key.
 function handleSidebarThemeToggle() {
   const isDark = !!sidebarThemeToggle.checked;
-  if (isDark) {
-    sidebarContainer.classList.add("WebScribe-dark");
-  } else {
-    sidebarContainer.classList.remove("WebScribe-dark");
-  }
+  applySidebarTheme(isDark ? "dark" : "light");
   chrome.storage.local.set({ [THEME_KEY]: isDark ? "dark" : "light" });
 }
 
 function loadSidebarTheme() {
   chrome.storage.local.get(THEME_KEY, result => {
-    const theme = result[THEME_KEY] || "light";
-    const isDark = theme === "dark";
-    if (isDark) {
-      sidebarContainer.classList.add("WebScribe-dark");
-    } else {
-      sidebarContainer.classList.remove("WebScribe-dark");
-    }
-    sidebarThemeToggle.checked = isDark;
+    if (chrome.runtime.lastError) return;
+    const theme = (result && result[THEME_KEY]) || "light";
+    applySidebarTheme(theme);
   });
 }
 
-// Basic horizontal drag behavior for the sidebar container.
-function enableSidebarDrag(handleEl, containerEl) {
+// Horizontal drag behavior for the sidebar panel (not the full-screen overlay).
+function enableSidebarDrag(handleEl, panelEl) {
   let isDragging = false;
   let startX = 0;
   let startRight = 0;
@@ -236,9 +317,14 @@ function enableSidebarDrag(handleEl, containerEl) {
   handleEl.style.cursor = "move";
 
   handleEl.addEventListener("mousedown", e => {
+    if (e.button !== 0) return;
+    if (e.target.closest(".WebScribe-sidebar-header-actions, button, label, input")) {
+      return;
+    }
+    e.preventDefault();
     isDragging = true;
     startX = e.clientX;
-    const rect = containerEl.getBoundingClientRect();
+    const rect = panelEl.getBoundingClientRect();
     startRight = window.innerWidth - rect.right;
     document.addEventListener("mousemove", onMouseMove);
     document.addEventListener("mouseup", onMouseUp);
@@ -247,8 +333,10 @@ function enableSidebarDrag(handleEl, containerEl) {
   function onMouseMove(e) {
     if (!isDragging) return;
     const deltaX = e.clientX - startX;
-    const newRight = Math.max(0, startRight - deltaX);
-    containerEl.style.right = `${newRight}px`;
+    const panelWidth = panelEl.getBoundingClientRect().width;
+    const maxRight = Math.max(0, window.innerWidth - panelWidth);
+    const newRight = Math.min(maxRight, Math.max(0, startRight - deltaX));
+    panelEl.style.right = `${newRight}px`;
   }
 
   function onMouseUp() {
@@ -258,4 +346,3 @@ function enableSidebarDrag(handleEl, containerEl) {
     document.removeEventListener("mouseup", onMouseUp);
   }
 }
-
