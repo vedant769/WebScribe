@@ -5,7 +5,6 @@
   <meta charset="utf-8" />
   <meta content="width=device-width, initial-scale=1.0" name="viewport" />
   <title>WebScribe</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="popup.css" />
 </head>
 
@@ -15,9 +14,18 @@
 
     <!-- Header -->
     <header class="ws-header">
-      <h1 class="ws-title">WebScribe</h1>
-      <button id="settingsBtn" class="ws-icon-btn" aria-label="Settings" title="Settings">
-        <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+      <button id="openSidebarBtn" class="ws-icon-btn" type="button" aria-label="Open sidebar on page" title="Open sidebar on page">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2.5" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M15 4v16" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      <div class="ws-brand">
+        <span class="ws-brand-mark" aria-hidden="true"></span>
+        <h1 class="ws-title">WebScribe</h1>
+      </div>
+      <button id="settingsBtn" class="ws-icon-btn" type="button" aria-label="Settings" aria-pressed="false" title="Settings">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24" aria-hidden="true">
           <path
             d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"
             stroke-linecap="round" stroke-linejoin="round" />
@@ -27,73 +35,127 @@
     </header>
 
     <!-- Tabs -->
-    <div class="ws-tabs-wrapper">
-      <div class="ws-tabs">
-        <button id="tabEditorBtn" class="ws-tab ws-tab--active" data-tab="editor">Note</button>
-        <button id="tabAllBtn" class="ws-tab" data-tab="all">All Notes</button>
-        <button id="tabHistoryBtn" class="ws-tab" data-tab="history">History</button>
+    <nav class="ws-tabs-wrapper" aria-label="Workspace views">
+      <div class="ws-tabs" role="tablist">
+        <button id="tabEditorBtn" class="ws-tab ws-tab--active" type="button" role="tab" aria-selected="true" aria-controls="viewEditor" data-tab="editor">Note</button>
+        <button id="tabAllBtn" class="ws-tab" type="button" role="tab" aria-selected="false" aria-controls="viewAllNotes" data-tab="all">All Notes</button>
+        <button id="tabHistoryBtn" class="ws-tab" type="button" role="tab" aria-selected="false" aria-controls="viewHistory" data-tab="history">History</button>
       </div>
-    </div>
+    </nav>
 
     <!-- Main Content Area -->
     <main class="ws-main">
 
       <!-- EDITOR VIEW (visible by default) -->
-      <div id="viewEditor" class="ws-view ws-view--active">
+      <section id="viewEditor" class="ws-view ws-view--active" role="tabpanel" aria-labelledby="tabEditorBtn">
         <div class="ws-card-head">
-          <h2 class="ws-card-label">PAGE NOTE</h2>
+          <label class="ws-card-label" for="noteTextarea">PAGE NOTE</label>
           <div class="ws-card-head-right">
-            <div class="ws-site-info">
-              <span id="siteDomain" class="ws-site-domain">this page</span>
-            </div>
-            <button id="deleteBtn" class="ws-btn-clear">Clear</button>
+            <span id="siteDomain" class="ws-site-domain">this page</span>
+            <button id="deleteBtn" class="ws-btn-clear" type="button">Clear</button>
           </div>
         </div>
-        <textarea id="noteTextarea" class="ws-editor" placeholder="Write your note..."></textarea>
-        <div class="ws-wordcount" id="wordCount">0 words</div>
-        <input id="tagsInput" class="ws-input" type="text" placeholder="e.g. docs, research, todo" />
-      </div>
+        <textarea id="noteTextarea" class="ws-editor" placeholder="Write your note for this page..."></textarea>
+        <div class="ws-editor-meta">
+          <span class="ws-meta-hint">Auto-saves as you type</span>
+          <span class="ws-wordcount" id="wordCount">0 words</span>
+        </div>
+        <div class="ws-tags-field">
+          <label class="ws-tags-label" for="tagsInput">Tags</label>
+          <div id="tagsBox" class="ws-tags-box">
+            <div id="tagsChips" class="ws-tags-chips"></div>
+            <input id="tagsInput" class="ws-tags-input" type="text" placeholder="Add tag (Enter or ,)" />
+          </div>
+        </div>
+      </section>
 
       <!-- ALL NOTES VIEW -->
-      <div id="viewAllNotes" class="ws-view">
+      <section id="viewAllNotes" class="ws-view" role="tabpanel" aria-labelledby="tabAllBtn">
         <div class="ws-card-head">
-          <h2 class="ws-card-label">SEARCH NOTES</h2>
-          <button id="exportBtn" class="ws-btn-export">Export .txt</button>
+          <h2 class="ws-card-label">ALL NOTES</h2>
+          <button id="exportBtn" class="ws-btn-export" type="button">
+            <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            Export .txt
+          </button>
         </div>
-        <input id="searchInput" class="ws-input" type="text" placeholder="Search across all notes..." />
+        <div class="ws-search-wrap">
+          <svg class="ws-search-icon" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" stroke-linecap="round" />
+          </svg>
+          <input id="searchInput" class="ws-input ws-input--search" type="search" aria-label="Search notes, tags, or highlights" placeholder="Search notes, tags, highlights... (Ctrl+K)" />
+        </div>
+        <div class="ws-filter-pills" id="allFilterPills" role="group" aria-label="Filter items">
+          <button class="ws-pill ws-pill--active" type="button" aria-pressed="true" data-filter="all">All</button>
+          <button class="ws-pill" type="button" aria-pressed="false" data-filter="note">Notes</button>
+          <button class="ws-pill" type="button" aria-pressed="false" data-filter="annotation">Highlights</button>
+        </div>
         <div id="searchResults" class="ws-results"></div>
-      </div>
+      </section>
 
       <!-- HISTORY VIEW -->
-      <div id="viewHistory" class="ws-view">
+      <section id="viewHistory" class="ws-view" role="tabpanel" aria-labelledby="tabHistoryBtn">
         <div class="ws-card-head">
-          <h2 class="ws-card-label">RECENT NOTES</h2>
+          <h2 class="ws-card-label">RECENT</h2>
+          <div class="ws-segmented" id="historyScopeToggle" role="group" aria-label="History scope">
+            <button class="ws-seg-btn ws-seg-btn--active" type="button" aria-pressed="true" data-scope="all">All pages</button>
+            <button class="ws-seg-btn" type="button" aria-pressed="false" data-scope="page">This page</button>
+          </div>
         </div>
         <div id="historyResults" class="ws-results"></div>
-      </div>
+      </section>
 
       <!-- SETTINGS VIEW -->
-      <div id="viewSettings" class="ws-view">
+      <section id="viewSettings" class="ws-view" aria-label="Settings">
         <div class="ws-card-head">
           <h2 class="ws-card-label">SETTINGS</h2>
+          <button id="settingsBackBtn" class="ws-btn-back" type="button">Done</button>
         </div>
         <div class="ws-settings-list">
           <div class="ws-setting-row">
-            <div>
-              <div class="ws-setting-title">Theme</div>
-              <div class="ws-setting-sub">Toggle light / dark appearance</div>
+            <div class="ws-setting-copy">
+              <div class="ws-setting-title">Appearance</div>
+              <div class="ws-setting-sub">Synced with sidebar &amp; highlights</div>
             </div>
-            <button id="themeToggleBtn" class="ws-btn-setting">Toggle</button>
+            <div class="ws-segmented" id="themeSegmented" role="group" aria-label="Theme">
+              <button class="ws-seg-btn ws-seg-btn--icon" type="button" aria-pressed="false" data-theme="light">
+                <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" stroke-linecap="round" />
+                </svg>
+                Light
+              </button>
+              <button class="ws-seg-btn ws-seg-btn--icon" type="button" aria-pressed="false" data-theme="dark">
+                <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                Dark
+              </button>
+            </div>
+          </div>
+          <div class="ws-setting-row ws-setting-row--col">
+            <div class="ws-setting-title">Keyboard shortcuts</div>
+            <div class="ws-shortcuts-grid">
+              <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd></span><span>Search all notes</span>
+              <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd></span><span>Save note now</span>
+              <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Enter</kbd></span><span>Save note / highlight</span>
+              <span><kbd>Esc</kbd></span><span>Close overlay / Settings</span>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
 
     </main>
 
     <!-- Footer -->
-    <footer class="ws-footer">
-      <span id="saveStatus" class="ws-footer-status">Auto-saved</span>
-      <button id="saveBtn" class="ws-btn-save">Save</button>
+    <footer class="ws-footer" id="wsFooter">
+      <div class="ws-footer-left">
+        <span id="saveStatus" class="ws-footer-status" role="status" aria-live="polite" aria-atomic="true">Auto-saved</span>
+        <button id="undoClearBtn" class="ws-btn-undo" type="button" hidden>Undo</button>
+      </div>
+      <button id="saveBtn" class="ws-btn-save" type="button">Save</button>
     </footer>
 
   </div>
