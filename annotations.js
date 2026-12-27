@@ -16,9 +16,12 @@
 
 const WebScribe_THEME_KEY = "settings:theme";
 const WebScribe_HIGHLIGHT_CLASS = "WebScribe-annotation-highlight";
+const WebScribe_COLORS = ["amber", "green", "blue"];
 
 // Current theme state: "light" or "dark"
 let WebScribeCurrentTheme = "light";
+let WebScribeSelectedColor = "amber";
+let WebScribeTooltipEditing = false;
 
 // SPA URL tracking
 let WebScribeLastUrl = window.location.href;
@@ -157,8 +160,25 @@ function WebScribeCreateNotePopup() {
   WebScribeNotePopup.style.display = "none";
 
   const textarea = document.createElement("textarea");
-  textarea.placeholder = "Write a note for this selection...";
+  textarea.placeholder = "Write a note for this selection... (Ctrl+Enter to save)";
+  textarea.addEventListener("keydown", event => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      WebScribeOnSaveAnnotation();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      WebScribeHideNotePopup();
+      WebScribeHideAddNoteButton();
+    }
+  });
   WebScribeNotePopupTextarea = textarea;
+
+  const footer = document.createElement("div");
+  footer.className = "WebScribe-note-popup-footer";
+
+  const colorPicker = WebScribeCreateColorPicker("amber", color => {
+    WebScribeSelectedColor = color;
+  });
 
   const actions = document.createElement("div");
   actions.className = "WebScribe-note-popup-actions";
@@ -178,10 +198,51 @@ function WebScribeCreateNotePopup() {
   actions.appendChild(btnCancel);
   actions.appendChild(btnSave);
 
+  footer.appendChild(colorPicker);
+  footer.appendChild(actions);
+
   WebScribeNotePopup.appendChild(textarea);
-  WebScribeNotePopup.appendChild(actions);
+  WebScribeNotePopup.appendChild(footer);
 
   document.documentElement.appendChild(WebScribeNotePopup);
+}
+
+function WebScribeNormalizeColor(color) {
+  return WebScribe_COLORS.includes(color) ? color : "amber";
+}
+
+function WebScribeCreateColorPicker(initialColor, onChange) {
+  const active = WebScribeNormalizeColor(initialColor);
+  const group = document.createElement("div");
+  group.className = "WebScribe-color-picker";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", "Highlight color");
+
+  WebScribe_COLORS.forEach(color => {
+    const dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = `WebScribe-color-dot ws-dot-${color}` + (color === active ? " is-active" : "");
+    dot.dataset.color = color;
+    dot.title = color.charAt(0).toUpperCase() + color.slice(1);
+    dot.setAttribute("aria-label", `${color} highlight`);
+    dot.addEventListener("click", e => {
+      e.stopPropagation();
+      group.querySelectorAll(".WebScribe-color-dot").forEach(el => {
+        el.classList.toggle("is-active", el === dot);
+      });
+      if (onChange) onChange(color);
+    });
+    group.appendChild(dot);
+  });
+
+  return group;
+}
+
+function WebScribeApplyHighlightColor(span, color) {
+  const normalized = WebScribeNormalizeColor(color);
+  span.classList.remove("ws-hl-amber", "ws-hl-green", "ws-hl-blue");
+  span.classList.add(`ws-hl-${normalized}`);
+  span.dataset.color = normalized;
 }
 
 /**
@@ -202,13 +263,22 @@ function WebScribeHookSelectionEvents() {
       WebScribeHideAddNoteButton();
       WebScribeHideNotePopup();
     }
+    if (
+      WebScribeTooltipEditing &&
+      WebScribeHoverTooltip &&
+      !WebScribeHoverTooltip.contains(event.target)
+    ) {
+      WebScribeHideHoverTooltip();
+    }
   });
 
   // On scroll, hide transient UI (position may no longer be correct)
   window.addEventListener("scroll", () => {
     WebScribeHideAddNoteButton();
     WebScribeHideNotePopup();
-    WebScribeHideHoverTooltip();
+    if (!WebScribeTooltipEditing) {
+      WebScribeHideHoverTooltip();
+    }
   });
 }
 
@@ -291,6 +361,10 @@ function WebScribeOnAddNoteClicked() {
   }
 
   WebScribePopupAnnotationKey = WebScribeGetAnnotationKey();
+  WebScribeSelectedColor = "amber";
+  WebScribeNotePopup.querySelectorAll(".WebScribe-color-dot").forEach(dot => {
+    dot.classList.toggle("is-active", dot.dataset.color === "amber");
+  });
 
   const rect = WebScribeCurrentSelectionRange.getBoundingClientRect();
   WebScribeNotePopupTextarea.value = "";
@@ -350,6 +424,7 @@ function WebScribeOnSaveAnnotation() {
     id: WebScribeGenerateAnnotationId(),
     text: selectionText,
     note: noteText,
+    color: WebScribeNormalizeColor(WebScribeSelectedColor),
     createdAt: Date.now(),
     startPath: logicalStart.path,
     endPath: logicalStart.path,
@@ -404,6 +479,7 @@ function WebScribeHideHoverTooltip() {
     clearTimeout(WebScribeHoverTooltipTimeout);
     WebScribeHoverTooltipTimeout = null;
   }
+  WebScribeTooltipEditing = false;
   if (WebScribeHoverTooltip) {
     WebScribeHoverTooltip.style.display = "none";
   }
@@ -684,6 +760,7 @@ function WebScribeWrapTextRange(textNode, startOffset, endOffset, annotation) {
   const span = document.createElement("span");
   span.className = WebScribe_HIGHLIGHT_CLASS;
   WebScribeApplyThemeClass(span);
+  WebScribeApplyHighlightColor(span, annotation.color);
   span.dataset.annotationId = annotation.id;
   span.dataset.note = annotation.note;
 
@@ -721,38 +798,23 @@ function WebScribeCreateHoverTooltip() {
 }
 
 /**
- * Shows the hover tooltip near a highlight span with note text + delete button.
+ * Shows the hover tooltip near a highlight span with note text + edit/delete actions.
  */
 function WebScribeShowHoverTooltip(event, span) {
+  if (WebScribeTooltipEditing) return;
   if (WebScribeHoverTooltipTimeout) {
     clearTimeout(WebScribeHoverTooltipTimeout);
     WebScribeHoverTooltipTimeout = null;
   }
 
-  const noteText = span.dataset.note || "";
-  const annotId = span.dataset.annotationId || "";
-
-  WebScribeHoverTooltip.replaceChildren();
-
-  const noteEl = document.createElement("div");
-  noteEl.className = "WebScribe-tooltip-note";
-  noteEl.textContent = noteText;
-  WebScribeHoverTooltip.appendChild(noteEl);
-
-  const deleteBtn = document.createElement("button");
-  deleteBtn.className = "WebScribe-tooltip-delete-btn";
-  deleteBtn.textContent = "🗑 Delete";
-  deleteBtn.addEventListener("click", e => {
-    e.stopPropagation();
-    WebScribeDeleteAnnotation(annotId, span);
-  });
-  WebScribeHoverTooltip.appendChild(deleteBtn);
-
-  WebScribeApplyThemeClass(WebScribeHoverTooltip);
+  WebScribeRenderTooltipViewMode(span);
 
   const rect = span.getBoundingClientRect();
   WebScribeHoverTooltip.style.display = "block";
+  WebScribePositionTooltip(rect);
+}
 
+function WebScribePositionTooltip(rect) {
   const tooltipHeight = WebScribeHoverTooltip.offsetHeight;
   let top = rect.top + window.scrollY - tooltipHeight - 8;
   if (rect.top - tooltipHeight - 8 < 4) {
@@ -765,15 +827,158 @@ function WebScribeShowHoverTooltip(event, span) {
   WebScribeHoverTooltip.style.left = `${pos.left}px`;
 }
 
+function WebScribeRenderTooltipViewMode(span) {
+  WebScribeTooltipEditing = false;
+  const noteText = span.dataset.note || "";
+  const annotId = span.dataset.annotationId || "";
+
+  WebScribeHoverTooltip.replaceChildren();
+
+  const noteEl = document.createElement("div");
+  noteEl.className = "WebScribe-tooltip-note";
+  noteEl.textContent = noteText;
+  WebScribeHoverTooltip.appendChild(noteEl);
+
+  const actions = document.createElement("div");
+  actions.className = "WebScribe-tooltip-actions";
+
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "WebScribe-tooltip-action-btn edit";
+  editBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M16.862 4.487a2.1 2.1 0 1 1 2.97 2.97L7.5 19.79l-4 1 1-4L16.862 4.487Z" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Edit</span>`;
+  editBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    WebScribeRenderTooltipEditMode(span);
+  });
+
+  const deleteBtn = document.createElement("button");
+  deleteBtn.type = "button";
+  deleteBtn.className = "WebScribe-tooltip-action-btn delete";
+  deleteBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete</span>`;
+  deleteBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    WebScribeDeleteAnnotation(annotId, span);
+  });
+
+  actions.appendChild(editBtn);
+  actions.appendChild(deleteBtn);
+  WebScribeHoverTooltip.appendChild(actions);
+
+  WebScribeApplyThemeClass(WebScribeHoverTooltip);
+}
+
+function WebScribeRenderTooltipEditMode(span) {
+  WebScribeTooltipEditing = true;
+  if (WebScribeHoverTooltipTimeout) {
+    clearTimeout(WebScribeHoverTooltipTimeout);
+    WebScribeHoverTooltipTimeout = null;
+  }
+
+  const annotId = span.dataset.annotationId || "";
+  let draftColor = WebScribeNormalizeColor(span.dataset.color);
+
+  WebScribeHoverTooltip.replaceChildren();
+
+  const body = document.createElement("div");
+  body.className = "WebScribe-tooltip-edit-body";
+
+  const textarea = document.createElement("textarea");
+  textarea.className = "WebScribe-tooltip-edit-textarea";
+  textarea.value = span.dataset.note || "";
+
+  const commitEdit = () => {
+    const updatedText = (textarea.value || "").trim();
+    if (!updatedText) return;
+    WebScribeUpdateAnnotation(annotId, span, updatedText, draftColor);
+  };
+
+  textarea.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      commitEdit();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      WebScribeRenderTooltipViewMode(span);
+      WebScribePositionTooltip(span.getBoundingClientRect());
+    }
+  });
+
+  const footer = document.createElement("div");
+  footer.className = "WebScribe-note-popup-footer";
+
+  const picker = WebScribeCreateColorPicker(draftColor, color => {
+    draftColor = color;
+  });
+
+  const btns = document.createElement("div");
+  btns.className = "WebScribe-note-popup-actions";
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "WebScribe-note-popup-btn cancel";
+  cancelBtn.textContent = "Cancel";
+  cancelBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    WebScribeRenderTooltipViewMode(span);
+    WebScribePositionTooltip(span.getBoundingClientRect());
+  });
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "WebScribe-note-popup-btn save";
+  saveBtn.textContent = "Save";
+  saveBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    commitEdit();
+  });
+
+  btns.appendChild(cancelBtn);
+  btns.appendChild(saveBtn);
+  footer.appendChild(picker);
+  footer.appendChild(btns);
+
+  body.appendChild(textarea);
+  body.appendChild(footer);
+  WebScribeHoverTooltip.appendChild(body);
+
+  WebScribeApplyThemeClass(WebScribeHoverTooltip);
+  WebScribePositionTooltip(span.getBoundingClientRect());
+  textarea.focus();
+  textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+}
+
+function WebScribeUpdateAnnotation(annotationId, span, noteText, color) {
+  const storageKey = WebScribeGetAnnotationKey();
+  chrome.storage.local.get(storageKey, data => {
+    if (chrome.runtime.lastError) return;
+    const existing = Array.isArray(data && data[storageKey])
+      ? data[storageKey]
+      : [];
+    const updated = existing.map(a =>
+      a.id === annotationId ? { ...a, note: noteText, color } : a
+    );
+    chrome.storage.local.set({ [storageKey]: updated }, () => {
+      if (chrome.runtime.lastError) return;
+      span.dataset.note = noteText;
+      WebScribeApplyHighlightColor(span, color);
+      WebScribeRenderTooltipViewMode(span);
+      WebScribePositionTooltip(span.getBoundingClientRect());
+    });
+  });
+}
+
 /**
- * Schedules hiding the tooltip after a short delay.
+ * Schedules hiding the tooltip after a short delay (skipped while editing).
  */
 function WebScribeScheduleHideTooltip() {
+  if (WebScribeTooltipEditing) return;
   if (WebScribeHoverTooltipTimeout) {
     clearTimeout(WebScribeHoverTooltipTimeout);
   }
   WebScribeHoverTooltipTimeout = setTimeout(() => {
-    WebScribeHideHoverTooltip();
+    if (!WebScribeTooltipEditing) {
+      WebScribeHideHoverTooltip();
+    }
   }, 250);
 }
 
@@ -869,6 +1074,13 @@ function WebScribeRestoreAnnotationsForPage() {
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== "object") return;
+
+  if (message.type === "refreshAnnotations") {
+    WebScribeHideHoverTooltip();
+    WebScribeRestoreAnnotationsForPage();
+    sendResponse({ ok: true });
+    return;
+  }
 
   if (message.type === "scrollToAnnotation" && message.annotationId) {
     const escapedId = CSS.escape(String(message.annotationId));

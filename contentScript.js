@@ -69,6 +69,9 @@ function showSidebar() {
   activeSidebarUrl = window.location.href;
   loadSidebarTheme();
   loadSidebarNote(activeSidebarUrl);
+  if (sidebarTextarea) {
+    requestAnimationFrame(() => sidebarTextarea.focus());
+  }
 }
 
 function hideSidebar() {
@@ -105,13 +108,20 @@ function createSidebar() {
   sidebarContainer.innerHTML = `
     <div class="WebScribe-sidebar">
       <div class="WebScribe-sidebar-header">
-        <div class="WebScribe-sidebar-title">WebScribe</div>
+        <div class="WebScribe-sidebar-title">
+          <span class="WebScribe-sidebar-brand-mark" aria-hidden="true"></span>
+          <span>WebScribe</span>
+        </div>
         <div class="WebScribe-sidebar-header-actions">
           <label class="WebScribe-sidebar-toggle" title="Toggle dark mode">
             <input type="checkbox" id="WebScribeSidebarThemeToggle" aria-label="Toggle dark mode" />
             <span class="WebScribe-sidebar-toggle-slider"></span>
           </label>
-          <button class="WebScribe-sidebar-close" type="button" title="Close sidebar" aria-label="Close sidebar">&times;</button>
+          <button class="WebScribe-sidebar-close" type="button" title="Close sidebar" aria-label="Close sidebar">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
+            </svg>
+          </button>
         </div>
       </div>
       <div class="WebScribe-sidebar-body">
@@ -163,6 +173,21 @@ function createSidebar() {
   });
 
   sidebarThemeToggle.addEventListener("change", handleSidebarThemeToggle);
+
+  sidebarContainer.addEventListener("keydown", e => {
+    const isMod = e.ctrlKey || e.metaKey;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      hideSidebar();
+    } else if (isMod && (e.key.toLowerCase() === "s" || e.key === "Enter")) {
+      e.preventDefault();
+      if (sidebarSaveTimeoutId) {
+        clearTimeout(sidebarSaveTimeoutId);
+        sidebarSaveTimeoutId = null;
+      }
+      saveSidebarNote(activeSidebarUrl || window.location.href);
+    }
+  });
 
   const header = sidebarContainer.querySelector(".WebScribe-sidebar-header");
   enableSidebarDrag(header, sidebarPanel);

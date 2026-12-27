@@ -40,25 +40,46 @@
 .WebScribe-hover-tooltip.ws-light {
   --wsn-bg:          #ffffff;
   --wsn-input:       #f0f0f5;
-  --wsn-input-bdr:   #d1d1d6;
+  --wsn-input-bdr:   #c7c7cc;
   --wsn-text:        #1c1c1e;
-  --wsn-text-dim:    #aeaeb2;
-  --wsn-text-sec:    #6e6e73;
+  --wsn-text-dim:    #636366;
+  --wsn-text-sec:    #52525b;
   --wsn-accent:      #f5a623;
   --wsn-accent-hov:  #e6991a;
   --wsn-accent-glow: rgba(245, 166, 35, 0.18);
   --wsn-accent-shadow: rgba(245, 166, 35, 0.30);
   --wsn-border:      #d1d1d6;
   --wsn-cancel-bg:   #f0f0f5;
-  --wsn-cancel-bdr:  #d1d1d6;
-  --wsn-cancel-text: #6e6e73;
+  --wsn-cancel-bdr:  #c7c7cc;
+  --wsn-cancel-text: #52525b;
   --wsn-cancel-hov:  #e5e5ea;
   --wsn-shadow:      rgba(0, 0, 0, 0.12);
   --wsn-hl-from:     rgba(245, 166, 35, 0.12);
   --wsn-hl-to:       rgba(245, 166, 35, 0.22);
   --wsn-hl-hov-from: rgba(245, 166, 35, 0.28);
   --wsn-hl-hov-to:   rgba(245, 166, 35, 0.38);
-  --wsn-hl-underline:rgba(245, 166, 35, 0.50);
+  --wsn-hl-underline:rgba(245, 166, 35, 0.55);
+}
+
+/* Highlight color accent variants */
+.WebScribe-annotation-highlight.ws-hl-green {
+  --wsn-accent:      #10b981;
+  --wsn-accent-glow: rgba(16, 185, 129, 0.22);
+  --wsn-hl-from:     rgba(16, 185, 129, 0.14);
+  --wsn-hl-to:       rgba(16, 185, 129, 0.24);
+  --wsn-hl-hov-from: rgba(16, 185, 129, 0.28);
+  --wsn-hl-hov-to:   rgba(16, 185, 129, 0.38);
+  --wsn-hl-underline:rgba(16, 185, 129, 0.60);
+}
+
+.WebScribe-annotation-highlight.ws-hl-blue {
+  --wsn-accent:      #3b82f6;
+  --wsn-accent-glow: rgba(59, 130, 246, 0.22);
+  --wsn-hl-from:     rgba(59, 130, 246, 0.14);
+  --wsn-hl-to:       rgba(59, 130, 246, 0.24);
+  --wsn-hl-hov-from: rgba(59, 130, 246, 0.28);
+  --wsn-hl-hov-to:   rgba(59, 130, 246, 0.38);
+  --wsn-hl-underline:rgba(59, 130, 246, 0.60);
 }
 
 
@@ -167,14 +188,50 @@
 
 
 /* ===============================
-   Popup Buttons
+   Popup Footer, Colors & Buttons
    =============================== */
 
-.WebScribe-note-popup-actions {
+.WebScribe-note-popup-footer {
   margin-top: 10px;
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+}
+
+.WebScribe-color-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.WebScribe-color-dot {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.WebScribe-color-dot:hover {
+  transform: scale(1.15);
+}
+
+.WebScribe-color-dot.is-active {
+  border-color: var(--wsn-text);
+  box-shadow: 0 0 0 2px var(--wsn-bg) inset;
+}
+
+.WebScribe-color-dot.ws-dot-amber { background: #f5a623; }
+.WebScribe-color-dot.ws-dot-green { background: #10b981; }
+.WebScribe-color-dot.ws-dot-blue  { background: #3b82f6; }
+
+.WebScribe-note-popup-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .WebScribe-note-popup-btn {
@@ -318,28 +375,91 @@
   word-wrap: break-word;
 }
 
-/* Divider between note and action */
-.WebScribe-tooltip-delete-btn {
+/* Action row (Edit + Delete) */
+.WebScribe-tooltip-actions {
+  display: flex;
+  border-top: 1px solid var(--wsn-border);
+}
+
+.WebScribe-add-note-btn:focus-visible,
+.WebScribe-note-popup-btn:focus-visible,
+.WebScribe-color-dot:focus-visible,
+.WebScribe-tooltip-action-btn:focus-visible {
+  outline: 2px solid var(--wsn-accent);
+  outline-offset: 2px;
+}
+
+.WebScribe-tooltip-action-btn {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  width: 100%;
-  padding: 9px 14px;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  font-size: 11px;
+  padding: 8px 12px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.01em;
-  color: #ef4444;
   background: transparent;
   border: none;
-  border-top: 1px solid var(--wsn-border);
   border-radius: 0;
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.WebScribe-tooltip-action-btn.edit {
+  color: var(--wsn-text-sec);
+  border-right: 1px solid var(--wsn-border);
+}
+
+.WebScribe-tooltip-action-btn.edit:hover {
+  background: var(--wsn-accent-glow);
+  color: var(--wsn-text);
+}
+
+.WebScribe-tooltip-action-btn.delete {
+  color: #ef4444;
+}
+
+.WebScribe-tooltip-action-btn.delete:hover {
+  background: rgba(239, 68, 68, 0.10);
+  color: #dc2626;
+}
+
+/* Inline tooltip edit mode */
+.WebScribe-tooltip-edit-body {
+  padding: 10px;
+  min-width: 240px;
+}
+
+.WebScribe-tooltip-edit-textarea {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  border-radius: 10px;
+  border: 1px solid var(--wsn-input-bdr);
+  background: var(--wsn-input);
+  color: var(--wsn-text);
+  padding: 8px 10px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 12px;
+  line-height: 1.5;
+  box-sizing: border-box;
+  outline: none;
   transition: all 0.15s ease;
 }
 
-.WebScribe-tooltip-delete-btn:hover {
-  background: rgba(239, 68, 68, 0.08);
-  color: #dc2626;
+.WebScribe-tooltip-edit-textarea:focus {
+  border-color: var(--wsn-accent);
+  box-shadow: 0 0 0 3px var(--wsn-accent-glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .WebScribe-add-note-btn,
+  .WebScribe-note-popup,
+  .WebScribe-annotation-highlight,
+  .WebScribe-hover-tooltip,
+  .WebScribe-annotation-highlight.WebScribe-annotation-blink {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

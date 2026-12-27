@@ -6,19 +6,20 @@
 /* Container (full-viewport overlay, never blocks clicks) */
 #WebScribe-sidebar-container {
   --ws-sb-bg: #ffffff;
-  --ws-sb-surface: #f2f2f7;
-  --ws-sb-input: #e8e8ed;
-  --ws-sb-border: #d1d1d6;
-  --ws-sb-text: #1c1c1e;
-  --ws-sb-text-sec: #6e6e73;
-  --ws-sb-text-dim: #aeaeb2;
+  --ws-sb-surface: #f4f4f6;
+  --ws-sb-input: #f0f0f3;
+  --ws-sb-border: #e0e0e5;
+  --ws-sb-text: #18181b;
+  --ws-sb-text-sec: #52525b;
+  --ws-sb-text-dim: #63636a;
   --ws-sb-accent: #f5a623;
-  --ws-sb-accent-hov: #e6991a;
-  --ws-sb-accent-glow: rgba(245, 166, 35, 0.18);
-  --ws-sb-overlay: rgba(0, 0, 0, 0.12);
-  --ws-sb-shadow: rgba(0, 0, 0, 0.15);
-  --ws-sb-icon-bg: rgba(0, 0, 0, 0.06);
-  --ws-sb-scrollbar: rgba(0, 0, 0, 0.16);
+  --ws-sb-accent-hov: #e59714;
+  --ws-sb-accent-text: #9a4f06;
+  --ws-sb-accent-glow: rgba(245, 166, 35, 0.16);
+  --ws-sb-overlay: rgba(24, 24, 27, 0.14);
+  --ws-sb-shadow: rgba(0, 0, 0, 0.14);
+  --ws-sb-icon-bg: rgba(24, 24, 27, 0.06);
+  --ws-sb-scrollbar: rgba(24, 24, 27, 0.16);
 
   position: fixed;
   inset: 0;
@@ -29,17 +30,18 @@
 
 /* Dark Mode tokens */
 #WebScribe-sidebar-container.WebScribe-dark {
-  --ws-sb-bg: #242424;
-  --ws-sb-surface: #1a1a1a;
-  --ws-sb-input: #333333;
-  --ws-sb-border: #404040;
-  --ws-sb-text: #ffffff;
-  --ws-sb-text-sec: #9ca3af;
-  --ws-sb-text-dim: #6b7280;
+  --ws-sb-bg: #1e1e21;
+  --ws-sb-surface: #141416;
+  --ws-sb-input: #28282d;
+  --ws-sb-border: #2f2f35;
+  --ws-sb-text: #f4f4f5;
+  --ws-sb-text-sec: #b4b4bd;
+  --ws-sb-text-dim: #9a9aa3;
   --ws-sb-accent: #fbbf24;
-  --ws-sb-accent-hov: #f5b316;
+  --ws-sb-accent-hov: #f5b012;
+  --ws-sb-accent-text: #fbbf24;
   --ws-sb-accent-glow: rgba(251, 191, 36, 0.20);
-  --ws-sb-overlay: rgba(0, 0, 0, 0.35);
+  --ws-sb-overlay: rgba(0, 0, 0, 0.40);
   --ws-sb-shadow: rgba(0, 0, 0, 0.50);
   --ws-sb-icon-bg: rgba(255, 255, 255, 0.08);
   --ws-sb-scrollbar: rgba(255, 255, 255, 0.16);
@@ -114,10 +116,22 @@
 }
 
 .WebScribe-sidebar-title {
-  font-size: 17px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: 0.01em;
+  letter-spacing: -0.015em;
   color: var(--ws-sb-text);
+}
+
+.WebScribe-sidebar-brand-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ws-sb-accent);
+  box-shadow: 0 0 0 3px var(--ws-sb-accent-glow);
+  flex-shrink: 0;
 }
 
 .WebScribe-sidebar-header-actions {
@@ -201,9 +215,13 @@
 }
 
 .WebScribe-sidebar-close:hover {
-  background: rgba(239, 68, 68, 0.14);
-  color: #ef4444;
-  transform: rotate(90deg);
+  background: rgba(220, 38, 38, 0.14);
+  color: #dc2626;
+}
+
+.WebScribe-sidebar-close:focus-visible {
+  outline: 2px solid var(--ws-sb-accent-text);
+  outline-offset: 2px;
 }
 
 /* ================= BODY ================= */
@@ -317,12 +335,13 @@
 
 .WebScribe-sidebar-wordcount {
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .WebScribe-sidebar-savestatus {
   font-size: 11px;
   font-weight: 600;
-  color: var(--ws-sb-accent);
+  color: var(--ws-sb-accent-text);
   min-height: 14px;
 }
 
@@ -334,4 +353,15 @@
   0% { opacity: 1; }
   80% { opacity: 1; }
   100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #WebScribe-sidebar-container::before,
+  #WebScribe-sidebar-container .WebScribe-sidebar,
+  #WebScribe-sidebar-container .WebScribe-sidebar-toggle-slider,
+  #WebScribe-sidebar-container .WebScribe-sidebar-toggle-slider::before,
+  #WebScribe-sidebar-container .WebScribe-sidebar-savestatus.WebScribe-saved {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
